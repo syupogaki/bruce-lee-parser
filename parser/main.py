@@ -175,16 +175,19 @@ async def get_listing_details(page, item_data, retries=2):
             except Exception:
                 pass
 
-            # ЖЁСТКИЙ ФИЛЬТР ЦЕНЫ: Пропускаем только если цена ЕСТЬ (больше 0) и она вне диапазона 120-950 евро.
-            # Если цена 0 (торг, аукцион) — она сохраняется.
+            # ЖЁСТКИЙ ФИЛЬТР ЦЕНЫ: 
+            # Если цена больше 0 (указана), и она меньше 12000 (120 евро) или больше 95000 (950 евро) — пропускаем.
+            # Если цена 0 (торг) — сохраняем.
             if price_cents > 0 and (price_cents < 12000 or price_cents > 95000):
                 return None
 
             image_urls = []
             try:
+                # Уровень 1: Ищем ссылки в скрытом JSON страницы (убираем экранирование \/)
+                unescaped_html = page_html.replace('\\/', '/')
                 raw_urls = re.findall(
                     r'(https://(?:images\.marktplaats\.com|admarkt-cdn\.marktplaats\.com)/api/v1/(?:hz-mp-pro-listing|icas-mp-pro-admarkt)/images/[^"\\\s]+)',
-                    page_html,
+                    unescaped_html,
                 )
                 seen = set()
                 for u in raw_urls:
@@ -192,41 +195,35 @@ async def get_listing_details(page, item_data, retries=2):
                     if '/profile/' not in clean and clean not in seen:
                         seen.add(clean)
                         image_urls.append(clean)
-                if not image_urls:
+
+                # Уровень 2: Если фото мало, кликаем по слайдеру
+                if len(image_urls) <= 1:
                     await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                    await page.wait_for_timeout(500)
+                    await page.wait_for_timeout(1000)
+                    
+                    # Кликаем по стрелке "Вперед" до 15 раз (force=True, если перекрыта слоями)
+                    for _ in range(15):
+                        next_btn = page.locator("button[aria-label='Volgende afbeelding'], button[aria-label='Next image'], button[data-testid='carousel-next-button']").first
+                        if await next_btn.count() > 0 and await next_btn.is_visible():
+                            await next_btn.click(force=True)
+                            await page.wait_for_timeout(400)
+                        else:
+                            break
+                    
+                    # Уровень 3: Забираем все картинки из DOM после кликов
                     images = await page.locator(
                         "img[src*='images.marktplaats.com'], img[src*='admarkt-cdn.marktplaats.com']"
                     ).all()
-                    seen_urls = set()
                     for img in images:
                         src = await img.get_attribute("src")
                         if src:
                             clean_url = src.split('?')[0]
-                            if '/profile/' not in clean_url and clean_url not in seen_urls:
-                                seen_urls.add(clean_url)
+                            if '/profile/' not in clean_url and clean_url not in seen:
+                                seen.add(clean_url)
                                 image_urls.append(clean_url)
-                    for _ in range(10):
-                        next_btn = page.locator(
-                            "button[aria-label='Volgende afbeelding'], button[aria-label='Next image']"
-                        ).first
-                        if await next_btn.count() > 0 and await next_btn.is_visible():
-                            await next_btn.click()
-                            await page.wait_for_timeout(300)
-                            new_images = await page.locator(
-                                "img[src*='images.marktplaats.com'], img[src*='admarkt-cdn.marktplaats.com']"
-                            ).all()
-                            for img in new_images:
-                                src = await img.get_attribute("src")
-                                if src:
-                                    clean_url = src.split('?')[0]
-                                    if '/profile/' not in clean_url and clean_url not in seen_urls:
-                                        seen_urls.add(clean_url)
-                                        image_urls.append(clean_url)
-                        else:
-                            break
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"Ошибка при сборе картинок: {e}")
+
             image_url = image_urls[0] if image_urls else ""
 
             description = ""
@@ -398,8 +395,9 @@ async def run_playwright(links_list, start_page, end_page):
             "Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });"
         )
 
+        # Блокируем только тяжелые видео и шрифты, чтобы ускорить работу, но не мешаем картинкам
         async def block_resources(route):
-            if route.request.resource_type in ["image", "media", "font", "stylesheet"]:
+            if route.request.resource_type in ["media", "font"]:
                 await route.abort()
             else:
                 await route.continue_()
