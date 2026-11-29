@@ -175,8 +175,9 @@ async def get_listing_details(page, item_data, retries=2):
             except Exception:
                 pass
 
-            # ЖЁСТКИЙ ФИЛЬТР ЦЕНЫ: Если цена меньше 12000 (120 евро) или больше 95000 (950 евро) — пропускаем
-            if price_cents < 12000 or price_cents > 95000:
+            # ЖЁСТКИЙ ФИЛЬТР ЦЕНЫ: Пропускаем только если цена ЕСТЬ (больше 0) и она вне диапазона 120-950 евро.
+            # Если цена 0 (торг, аукцион) — она сохраняется.
+            if price_cents > 0 and (price_cents < 12000 or price_cents > 95000):
                 return None
 
             image_urls = []
@@ -480,7 +481,7 @@ def main():
     try:
         parsed_items, new_items = asyncio.run(run_playwright(links_list, start_page, end_page))
         total_db = get_total_db_count()
-        # Отправляем только короткий отчет, без списков ТОП-5
+        # Отправляем только короткий отчет
         send_tg(f"🏁 <b>Поток {chunk}/{total_chunks} завершен!</b>\n🆕 Новых объявлений: {len(new_items)}\n🗄 Всего в базе: {total_db}")
     except Exception as e:
         send_tg(f"💥 Ошибка в потоке {chunk}: {e}")
