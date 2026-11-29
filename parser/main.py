@@ -1,6 +1,5 @@
 import asyncio, re, os, random, time, logging
 from datetime import datetime, timezone, timedelta
-from collections import defaultdict
 from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright
 from curl_cffi import requests as curl_requests
@@ -175,6 +174,10 @@ async def get_listing_details(page, item_data, retries=2):
                         price_cents = int(float(m.group(1)) * 100)
             except Exception:
                 pass
+
+            # ЖЁСТКИЙ ФИЛЬТР ЦЕНЫ: Если цена меньше 12000 (120 евро) или больше 95000 (950 евро) — пропускаем
+            if price_cents < 12000 or price_cents > 95000:
+                return None
 
             image_urls = []
             try:
@@ -476,25 +479,9 @@ def main():
 
     try:
         parsed_items, new_items = asyncio.run(run_playwright(links_list, start_page, end_page))
-        if parsed_items:
-            grouped = defaultdict(list)
-            for item in parsed_items:
-                grouped[item.get('category_l1', 'Other')].append(item)
-            report = f"🏆 <b>ТОП-5 (Поток {chunk})</b>\n\n"
-            for cat, items in grouped.items():
-                items.sort(key=lambda x: x.get("views_count", 0), reverse=True)
-                top_5 = items[:5]
-                report += f"📂 <b>{cat}</b> (спарсено {len(items)})\n"
-                for idx, item in enumerate(top_5, 1):
-                    price_str = (f"{item['price_cents'] / 100:.2f} €" if item['price_cents'] else "См. описание")
-                    report += f"  {idx}. <a href='{item['url']}'>{item['title'][:50]}</a>\n"
-                    report += (f"     👁 {item['views_count']} | ❤️ {item['favorites_count']} | 💰 {price_str}\n")
-                report += "\n"
-            total_db = get_total_db_count()
-            report += f"🆕 <b>Из них новых:</b> {len(new_items)}\n🗄 <b>Всего в базе:</b> {total_db} объявлений."
-            send_tg(report)
-        else:
-            send_tg(f"🏁 Поток {chunk} завершен! Данных нет.")
+        total_db = get_total_db_count()
+        # Отправляем только короткий отчет, без списков ТОП-5
+        send_tg(f"🏁 <b>Поток {chunk}/{total_chunks} завершен!</b>\n🆕 Новых объявлений: {len(new_items)}\n🗄 Всего в базе: {total_db}")
     except Exception as e:
         send_tg(f"💥 Ошибка в потоке {chunk}: {e}")
 
