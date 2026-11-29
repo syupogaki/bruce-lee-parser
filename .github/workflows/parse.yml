@@ -1,0 +1,37 @@
+name: Parse Marktplaats
+on:
+  schedule:
+    - cron: '0 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      pages: { description: 'Стр', required: false, default: '3' }
+      links: { description: 'Ссылки', required: false, default: '' }
+concurrency: { group: parse-marktplaats, cancel-in-progress: false }
+jobs:
+  run-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        chunk: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11', cache: 'pip' }
+      - name: Set up DNS
+        run: |
+          sudo sh -c 'echo "nameserver 8.8.8.8" > /etc/resolv.conf'
+          sudo sh -c 'echo "nameserver 8.8.4.4" >> /etc/resolv.conf'
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium chromium-headless-shell
+      - name: Run parser
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          INPUT_PAGES: ${{ inputs.pages || '3' }}
+          INPUT_LINKS: ${{ inputs.links || '' }}
+          INPUT_CHUNK: ${{ matrix.chunk }}
+          TOTAL_CHUNKS: 3
+        run: python -u parser/main.py
